@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a TeamViewer 15 full client on macOS, or explicitly apply legacy edits."""
+"""Check the TeamViewer 15 full client on macOS or install an edited copy."""
 
 import argparse
 import ctypes
@@ -22,6 +22,18 @@ from xml.parsers.expat import ExpatError
 
 
 APP = Path("/Applications/TeamViewer.app")
+SCRIPT = Path(__file__).name
+HELP = f"""From the script directory, use a regular macOS account.
+
+1. Check the installation without making changes.
+   python3 {SCRIPT} --check
+
+2. Optional. Quit TeamViewer and stop its background services first.
+   sudo python3 -I {SCRIPT} --apply
+
+Review the paths before confirming. Press Enter without typing to cancel.
+Editing the app replaces its publisher signature and may break remote access.
+Keep another way to access this Mac and save the printed recovery path."""
 SYSTEM_ROOT = Path("/")
 BACKUP_PARENT = Path("/Library/Application Support")
 BUNDLE_ID = "com.teamviewer.TeamViewer"
@@ -240,11 +252,16 @@ def install(app, staged, prefs):
 
 def apply_changes(app, prefs, plan):
     original = app.lstat()
-    print("This replaces TeamViewer's vendor signature with an ad hoc signature.")
-    print("Remote access may stop working. The listed settings will move to a private backup.")
-    if input("Type APPLY to continue: ") != "APPLY":
+    print("\nReview before continuing")
+    print("The edited app will replace the installed app and use an ad hoc signature.")
+    if prefs:
+        print("The listed preferences will move to a private backup.")
+    print("Remote access may stop working. Keep another way to access this Mac.")
+    print("A change to the TeamViewer ID is not guaranteed.")
+    if input("Type APPLY and press Enter to continue, or press Enter to cancel: ") != "APPLY":
         raise RuntimeError("Cancelled. No changes made.")
 
+    print("\nPreparing and verifying a separate copy...", flush=True)
     backup = Path(tempfile.mkdtemp(prefix="TeamViewer-IDC-", dir=BACKUP_PARENT))
     staged = backup / app.name
     try:
@@ -258,14 +275,19 @@ def apply_changes(app, prefs, plan):
         raise
 
     # From here on, this directory may contain originals. Never auto-delete it.
-    print(f"Recovery directory: {backup}", flush=True)
+    print(f"Recovery directory: {backup}")
+    print("Installing the verified copy...", flush=True)
     install(app, staged, prefs)
     print("Installed the edited copy. The recovery directory contains the originals.")
-    print("Restart macOS before use. A change to the TeamViewer ID cannot be verified here.")
+    print("Save the recovery path above. See Recovery in README.md to undo the changes.")
+    print("Restart macOS before using TeamViewer. This tool cannot verify an ID change.")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=HELP,
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--check", "--dry-run", action="store_true",
@@ -276,33 +298,50 @@ def main(argv=None):
         help="prepare and install an edited copy after confirmation (requires sudo)",
     )
     args = parser.parse_args(argv)
+    print("TeamViewer 15 IDC for macOS")
+    if args.apply:
+        print("Apply mode | Review the report before confirming any changes.")
+    else:
+        print("Read-only check | No files will be changed.")
+    print(f"For instructions, run python3 {SCRIPT} --help")
     try:
         if sys.platform != "darwin":
             raise RuntimeError("This tool requires macOS.")
         if args.apply and os.geteuid() != 0:
             raise RuntimeError("--apply requires sudo from a regular user account.")
         user = invoking_user()
-        print(f"macOS {platform.mac_ver()[0]} ({platform.machine()})")
-        print(f"TeamViewer {check_bundle(APP)} at {APP}")
+        print("\n[1/4] Installation")
+        print(f"  macOS {platform.mac_ver()[0]} ({platform.machine()})")
+        print(f"  Expected app: {APP}")
+        print(f"  TeamViewer {check_bundle(APP)}")
         with ExitStack() as stack:
+            print("\n[2/4] Preferences")
             prefs = preferences(stack, Path(user.pw_dir), user.pw_uid)
-            print("Preferences that would move to backup:" if prefs else "No matching preferences.")
+            print("  Files that would move to backup:" if prefs else "  No matching preferences.")
             for pref in prefs:
-                print(f"  {pref.path}")
+                print(f"  {pref.scope}: {pref.path}")
+            print("\n[3/4] Publisher signature and executable files", flush=True)
             verify(APP, vendor=True)
-            print("TeamViewer signature verified.")
+            print("  TeamViewer signature verified.")
             plan = scan(APP)
             for relative in BINARIES:
-                print(f"  {relative}: {len(plan.get(relative, []))} matching fields")
+                count = len(plan.get(relative, []))
+                print(f"  {relative}: {count} matching field{'s' if count != 1 else ''}")
+            print("\n[4/4] Running processes")
             if is_running(APP):
-                warning = "Quit TeamViewer and stop its background services before applying."
+                warning = (
+                    "TeamViewer is running. Quit TeamViewer and stop its background "
+                    "services before applying."
+                )
                 if args.apply:
                     raise RuntimeError(warning)
-                print(f"TeamViewer is running. {warning}")
+                print(f"  Warning: {warning}")
+            else:
+                print("  No running TeamViewer processes found.")
             if args.apply:
                 apply_changes(APP, prefs, plan)
             else:
-                print("Read-only check complete. No changes made.")
+                print("\nRead-only check complete. No changes made.")
         return 0
     except (KeyboardInterrupt, EOFError):
         print("\nCancelled.", file=sys.stderr)

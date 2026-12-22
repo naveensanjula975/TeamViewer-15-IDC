@@ -78,6 +78,27 @@ class MacWorkflow(unittest.TestCase):
         self.assertEqual(self.files[0].read_bytes(), SAMPLE * 2)
         self.assertEqual(self.files[1].read_bytes(), SAMPLE * 2)
 
+    def test_help_explains_commands_and_cancellation_without_checking_app(self):
+        with patch.object(idc, "check_bundle", side_effect=AssertionError):
+            with self.assertRaises(SystemExit) as result:
+                idc.main(["--help"])
+        self.assertEqual(result.exception.code, 0)
+        help_text = self.log.getvalue()
+        self.assertIn(f"python3 {SCRIPT.name} --check", help_text)
+        self.assertIn(f"sudo python3 -I {SCRIPT.name} --apply", help_text)
+        self.assertIn("Press Enter without typing to cancel", help_text)
+        self.run_tool.assert_not_called()
+
+    def test_check_displays_mode_progress_and_result(self):
+        self.assertEqual(idc.main([]), 0)
+        report = self.log.getvalue()
+        self.assertIn("Read-only check", report)
+        self.assertIn(f"python3 {SCRIPT.name} --help", report)
+        self.assertIn(f"User: {self.pref}", report)
+        self.assertIn("[4/4] Running processes", report)
+        self.assertIn("No running TeamViewer processes found", report)
+        self.assertTrue(report.rstrip().endswith("No changes made."))
+
     def test_default_and_explicit_checks_are_read_only(self):
         for args in ([], ["--check"], ["--dry-run"]):
             with self.subTest(args=args), patch("builtins.input", side_effect=AssertionError):
@@ -168,6 +189,12 @@ class MacWorkflow(unittest.TestCase):
             with patch("builtins.input", side_effect=EOFError) as prompt:
                 self.assertEqual(idc.main(["--apply"]), 130)
                 prompt.assert_called_once()
+                self.assertIn("Enter to cancel", prompt.call_args.args[0])
+        report = self.log.getvalue()
+        self.assertIn("Apply mode", report)
+        self.assertIn("Remote access may stop working", report)
+        self.assertIn("No matching preferences", report)
+        self.assertNotIn("listed preferences will move", report)
         self.assertFalse(list(self.root.glob("TeamViewer-IDC-*")))
         self.assertEqual(self.files[0].read_bytes(), SAMPLE * 2)
 
@@ -219,6 +246,8 @@ class MacWorkflow(unittest.TestCase):
     def test_apply_exchanges_bundles_and_keeps_originals(self):
         self.assertEqual(self.apply(), 0, self.errors.getvalue())
         backup, = self.root.glob("TeamViewer-IDC-*")
+        self.assertIn(f"Recovery directory: {backup}", self.log.getvalue())
+        self.assertIn("Restart macOS", self.log.getvalue())
         self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
         self.assertEqual((backup / "User" / self.pref.name).read_bytes(), b"settings")
         self.assertFalse(self.pref.exists())
