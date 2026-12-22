@@ -23,6 +23,10 @@ from xml.parsers.expat import ExpatError
 
 APP = Path("/Applications/TeamViewer.app")
 SCRIPT = Path(__file__).name
+BANNER = """\
++-----------------------------------------+
+|  <==  TeamViewer 15 IDC for macOS  ==>  |
++-----------------------------------------+"""
 HELP = f"""From the script directory, use a regular macOS account.
 
 1. Check the installation without making changes.
@@ -285,7 +289,7 @@ def apply_changes(app, prefs, plan):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description=__doc__, allow_abbrev=False,
+        description=f"{BANNER}\n\n{__doc__}", allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=HELP,
     )
     mode = parser.add_mutually_exclusive_group()
@@ -298,7 +302,7 @@ def main(argv=None):
         help="prepare and install an edited copy after confirmation (requires sudo)",
     )
     args = parser.parse_args(argv)
-    print("TeamViewer 15 IDC for macOS")
+    print(BANNER)
     if args.apply:
         print("Apply mode | Review the report before confirming any changes.")
     else:
