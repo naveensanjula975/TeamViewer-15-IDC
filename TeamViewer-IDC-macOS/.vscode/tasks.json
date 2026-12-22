@@ -1,0 +1,35 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Run IDC",
+            "type": "process",
+            "command": "swift",
+            "args": ["run", "IDC"],
+            "problemMatcher": "$swiftc"
+        },
+        {
+            "label": "Run sample preview",
+            "type": "process",
+            "command": "swift",
+            "args": ["run", "IDCPreview"],
+            "problemMatcher": "$swiftc"
+        },
+        {
+            "label": "Test IDC",
+            "type": "process",
+            "command": "swift",
+            "args": ["test"],
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": "$swiftc"
+        },
+        {
+            "label": "Build IDC.app",
+            "type": "process",
+            "command": "/bin/zsh",
+            "args": ["Scripts/build-app.sh"],
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": "$swiftc"
+        }
+    ]
+}

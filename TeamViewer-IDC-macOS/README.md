@@ -1,30 +1,66 @@
 # TeamViewer IDC for macOS
 
-This SwiftUI starter project displays a sample TeamViewer 15 installation
-report. The preview uses fixed data and never reads or changes TeamViewer.
+A SwiftUI utility that checks the TeamViewer 15 full client from a standard
+macOS account. **Run Check** starts a read-only scan. The app never edits
+TeamViewer, changes its ID, stops processes, or requests administrator access.
 
 ## Run in VS Code
 
-Open the folder containing `Package.swift` and install the recommended Swift
-extension. Use Swift 6 or later with the macOS SDK. The deployment target is
-macOS 13.
+Open this folder in VS Code and install the recommended Swift extension.
+Use Swift 6 or later with the macOS SDK. The app targets macOS 13 and later.
 
-Run these commands from the integrated terminal.
+Select **Terminal → Run Task → Run IDC** or use the integrated terminal.
 
 ```sh
-swift build
-swift test
-swift run IDCPreview
+swift run IDC
 ```
+
+**Run sample preview** opens a separate window with simulated results.
+To try the preview and run the tests from the terminal, use these commands.
+
+```sh
+swift run IDCPreview
+swift test
+```
+
+## Build a local Finder app
+
+Press **⇧⌘B** in VS Code or run the following commands in this folder.
+
+```sh
+./Scripts/build-app.sh
+open dist/IDC.app
+```
+
+The script uses the Apple command-line tools to compile both Apple silicon
+and Intel versions. It combines them into one app and verifies a local ad hoc
+signature. The build is for local development. Public distribution still
+requires a separate signing and notarization workflow.
+
+## Read the results
+
+Select a row for details. **Cancel** skips unfinished checks. A system check
+already in progress may finish in the background. Its late result is discarded.
+
+| Check | What it examines |
+| --- | --- |
+| Installation | The bundle identifier, version and five expected executables in `/Applications/TeamViewer.app` |
+| Preferences | Matching user and system file counts, ownership, and file types. The app never reads preference contents. |
+| Publisher signature | The expected TeamViewer signing identity, all architectures, and nested code. This check is skipped if installation validation fails. |
+| Running processes | The client and background services running from the expected app path |
+
+**Save Report** previews the exact text before opening the save dialog.
+Only macOS and supported client versions, check statuses, and file counts
+are exported. **ID Help** opens official support links on request.
+**Recovery Guide** explains how to interpret backups from the legacy CLI.
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
-| [Package.swift](Package.swift) | Swift package products and dependencies |
-| [Sources/IDCChecks](Sources/IDCChecks) | Check types, results, and summary counts |
-| [Sources/IDCUI](Sources/IDCUI) | Reusable SwiftUI report view |
-| [Sources/IDCPreview](Sources/IDCPreview) | Development window and sample data |
-| [Tests/IDCChecksTests](Tests/IDCChecksTests) | Unit tests for report behavior |
-
-Live checks and a packaged Finder app are planned for later milestones.
+| [Sources/IDC](Sources/IDC) | Live app entry point |
+| [Sources/IDCChecks](Sources/IDCChecks) | Read-only checks, scan lifecycle, report formatting |
+| [Sources/IDCUI](Sources/IDCUI) | SwiftUI dashboard, guides, and report export |
+| [Sources/IDCPreview](Sources/IDCPreview) | Sample data for development |
+| [Tests/IDCChecksTests](Tests/IDCChecksTests) | Temporary fixtures and unit tests |
+| [Scripts/build-app.sh](Scripts/build-app.sh) | Local universal app build |

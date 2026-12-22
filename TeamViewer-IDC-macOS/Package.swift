@@ -7,11 +7,13 @@ let package = Package(
     products: [
         .library(name: "IDCChecks", targets: ["IDCChecks"]),
         .library(name: "IDCUI", targets: ["IDCUI"]),
+        .executable(name: "IDC", targets: ["IDC"]),
         .executable(name: "IDCPreview", targets: ["IDCPreview"]),
     ],
     targets: [
         .target(name: "IDCChecks"),
         .target(name: "IDCUI", dependencies: ["IDCChecks"]),
+        .executableTarget(name: "IDC", dependencies: ["IDCChecks", "IDCUI"]),
         .executableTarget(name: "IDCPreview", dependencies: ["IDCChecks", "IDCUI"]),
         .testTarget(name: "IDCChecksTests", dependencies: ["IDCChecks"]),
     ]

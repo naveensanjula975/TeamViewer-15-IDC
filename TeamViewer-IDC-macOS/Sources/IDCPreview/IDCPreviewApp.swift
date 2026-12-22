@@ -4,23 +4,22 @@ import SwiftUI
 
 @main
 struct IDCPreviewApp: App {
-    private let sample = CheckReport([
-        .installation: .passed,
-        .preferences: .passed,
-        .signature: .passed,
-        .processes: .notice,
-    ])
-
     var body: some Scene {
         Window("TeamViewer 15 IDC Preview", id: "preview") {
-            VStack(alignment: .leading, spacing: 16) {
-                ReportView(report: sample)
-                Text("Sample data only. This preview does not inspect or change your Mac.")
-                    .foregroundStyle(.secondary)
+            ReportView(isPreview: true) { check, _ in
+                try? await Task.sleep(for: .milliseconds(300))
+                switch check {
+                case .installation:
+                    return Finding(.passed, "Full client 15.84.8", "Five executables found.")
+                case .preferences:
+                    return Finding(.passed, "1 user · 0 system", "One matching user preference file.")
+                case .signature:
+                    return Finding(.passed, "TeamViewer publisher verified", "Both architectures passed.")
+                case .processes:
+                    return Finding(.notice, "TeamViewer is running.", "A background service is active.")
+                }
             }
-            .padding(24)
-            .frame(minWidth: 480)
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 660, height: 590)
     }
 }

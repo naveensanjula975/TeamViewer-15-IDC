@@ -1,5 +1,7 @@
 # TeamViewer 15 IDC for macOS
 
+For a native, read-only interface, see the [SwiftUI app and VS Code instructions](TeamViewer-IDC-macOS/README.md).
+
 This Python 3.9+ script checks the TeamViewer 15 full client at
 `/Applications/TeamViewer.app`. It uses macOS tools and the Python standard
 library. Run it from a regular macOS account.
