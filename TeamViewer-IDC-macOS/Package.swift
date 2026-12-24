@@ -16,5 +16,6 @@ let package = Package(
         .executableTarget(name: "IDC", dependencies: ["IDCChecks", "IDCUI"]),
         .executableTarget(name: "IDCPreview", dependencies: ["IDCChecks", "IDCUI"]),
         .testTarget(name: "IDCChecksTests", dependencies: ["IDCChecks"]),
+        .testTarget(name: "IDCPreviewTests", dependencies: ["IDCPreview", "IDCChecks"]),
     ]
 )

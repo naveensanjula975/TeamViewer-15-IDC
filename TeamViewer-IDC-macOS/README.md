@@ -16,6 +16,11 @@ swift run IDC
 ```
 
 **Run sample preview** opens a separate window with simulated results.
+Use **Scenario** to switch between **Client running**, **Installation failed**
+(missing app, signature check skipped), and **Checks unavailable** (unreadable
+preferences and unknown process status). Each selection starts a fresh sample
+scan without accessing TeamViewer.
+
 To try the preview and run the tests from the terminal, use these commands.
 
 ```sh
@@ -63,4 +68,5 @@ are exported. **ID Help** opens official support links on request.
 | [Sources/IDCUI](Sources/IDCUI) | SwiftUI dashboard, guides, and report export |
 | [Sources/IDCPreview](Sources/IDCPreview) | Sample data for development |
 | [Tests/IDCChecksTests](Tests/IDCChecksTests) | Temporary fixtures and unit tests |
+| [Tests/IDCPreviewTests](Tests/IDCPreviewTests) | Sample results and summaries |
 | [Scripts/build-app.sh](Scripts/build-app.sh) | Local universal app build |
