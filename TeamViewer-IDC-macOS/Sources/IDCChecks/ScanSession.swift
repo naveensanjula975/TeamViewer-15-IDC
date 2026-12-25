@@ -14,8 +14,9 @@ public final class ScanSession: ObservableObject {
     @Published public private(set) var phase: Phase = .ready
     @Published public private(set) var report = CheckReport()
 
-    private let inspect: Inspector
+    private var inspect: Inspector
     private var task: Task<Void, Never>?
+    private var previousReport: CheckReport?
 
     public init(inspect: @escaping Inspector) {
         self.inspect = inspect
@@ -26,12 +27,26 @@ public final class ScanSession: ObservableObject {
         return false
     }
 
+    /// Previous findings for changed checks, or nil until two scans have finished.
+    public var changes: [Check: Finding]? {
+        guard phase == .finished, let previousReport else { return nil }
+        return report.changedFindings(since: previousReport)
+    }
+
+    @discardableResult
+    public func restart(using inspect: @escaping Inspector) -> Task<Void, Never> {
+        cancel()
+        self.inspect = inspect
+        return start()
+    }
+
     @discardableResult
     public func start() -> Task<Void, Never> {
         if let task { return task }
+        if phase == .finished { previousReport = report }
         report = CheckReport()
         phase = .checking(.installation)
-        let work = Task {
+        let work = Task { [inspect] in
             for check in Check.allCases {
                 guard !Task.isCancelled else { return }
                 phase = .checking(check)

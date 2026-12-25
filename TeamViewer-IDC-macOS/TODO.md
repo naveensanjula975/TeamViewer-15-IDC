@@ -17,7 +17,7 @@ if the app is missing.
 ## Test compatibility and accessibility
 
 - [ ] Run **Test IDC** in VS Code and confirm `swift test` passes through Swift Package Manager.
-- [ ] Add failed and unavailable results to `IDCPreview` so these states can be tested without touching a real installation.
+- [ ] In `IDCPreview`, switch from **Client running** to **Installation failed** after the scan finishes. Confirm three **Changed** badges appear and **Run Again** clears them.
 - [ ] Check keyboard navigation, VoiceOver announcements, light and dark appearances, and the minimum window size.
 - [ ] Investigate the Intel linker warning for `libswiftCompatibilityPacks.a`. Launch the app and repeat the scan and export checks on an Intel Mac.
 - [ ] Verify the minimum supported version, macOS 13. Record the macOS version, processor and outcome for each test machine.
@@ -32,7 +32,8 @@ if the app is missing.
 ## Completed for the 0.1.0 development build
 
 - [x] Create the SwiftUI app, sample preview and VS Code tasks.
+- [x] Add failed and unavailable results to `IDCPreview` and highlight changes since the last completed scan.
 - [x] Implement read-only checks for installation, preferences, publisher signature and running processes.
 - [x] Add progress, cancellation, retry, expandable results, report export and help guides.
-- [x] Pass all 13 [Swift tests](Tests/IDCChecksTests) using the local Swift test runner.
+- [x] Pass all 17 [Swift tests](Tests) using the local Swift test runner.
 - [x] Build `dist/IDC.app` with both `arm64` and `x86_64` and verify its local ad hoc signature.

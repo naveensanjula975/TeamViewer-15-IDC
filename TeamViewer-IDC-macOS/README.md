@@ -19,7 +19,9 @@ swift run IDC
 Use **Scenario** to switch between **Client running**, **Installation failed**
 (missing app, signature check skipped), and **Checks unavailable** (unreadable
 preferences and unknown process status). Each selection starts a fresh sample
-scan without accessing TeamViewer.
+scan without accessing TeamViewer. Let **Client running** finish, then select
+**Installation failed** to see three changed checks. Choose **Run Again** with
+the same scenario to see the highlights clear.
 
 To try the preview and run the tests from the terminal, use these commands.
 
@@ -46,6 +48,15 @@ requires a separate signing and notarization workflow.
 
 Select a row for details. **Cancel** skips unfinished checks. A system check
 already in progress may finish in the background. Its late result is discarded.
+
+After **Run Again**, the summary counts changes since the previous completed
+scan. Each **Changed** row shows the previous status and summary below the
+current result. A different client version or file count can trigger a
+highlight even when the check still passes.
+
+The app keeps the comparison in memory for the current session. Cancelling a
+scan preserves the last completed results for the next comparison. Saved
+reports contain only the current results.
 
 | Check | What it examines |
 | --- | --- |

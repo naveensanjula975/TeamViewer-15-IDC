@@ -5,6 +5,13 @@ enum PreviewScenario: String, CaseIterable, Sendable {
     case missingApp = "Installation failed"
     case unavailable = "Checks unavailable"
 
+    var inspector: ScanSession.Inspector {
+        { check, _ in
+            try? await Task.sleep(for: .milliseconds(300))
+            return finding(for: check)
+        }
+    }
+
     func finding(for check: Check) -> Finding {
         switch (self, check) {
         case (.missingApp, .installation):

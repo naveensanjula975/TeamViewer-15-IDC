@@ -7,8 +7,8 @@ public enum Check: String, CaseIterable, Sendable {
     case processes = "Running processes"
 }
 
-public struct Finding: Sendable {
-    public enum Metadata: Sendable {
+public struct Finding: Equatable, Sendable {
+    public enum Metadata: Equatable, Sendable {
         case version(String)
         case files(user: Int, system: Int)
     }
@@ -47,6 +47,10 @@ public struct CheckReport: Sendable {
     }
 
     public func finding(for check: Check) -> Finding? { results[check] }
+
+    func changedFindings(since previous: CheckReport) -> [Check: Finding] {
+        previous.results.filter { check, old in results[check] != old }
+    }
 
     public subscript(_ check: Check) -> Status {
         results[check]?.status ?? .skipped

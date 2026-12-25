@@ -23,17 +23,23 @@ public struct ReportView: View {
         _scan = StateObject(wrappedValue: ScanSession(inspect: inspect))
     }
 
+    public init(previewSession: ScanSession) {
+        isPreview = true
+        _scan = StateObject(wrappedValue: previewSession)
+    }
+
     public var body: some View {
+        let changes = scan.changes
         VStack(spacing: 0) {
             header
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    summary
+                    summary(changedCount: changes?.count)
                     VStack(spacing: 0) {
                         ForEach(Check.allCases, id: \.self) { check in
                             if check != .installation { Divider().padding(.leading, 60) }
-                            row(check)
+                            row(check, previous: changes?[check])
                         }
                     }
                     .background(.background, in: RoundedRectangle(cornerRadius: 12))
@@ -86,7 +92,7 @@ public struct ReportView: View {
         .padding(.horizontal, 24).padding(.vertical, 18)
     }
 
-    private var summary: some View {
+    private func summary(changedCount: Int?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             switch scan.phase {
             case .ready:
@@ -101,14 +107,22 @@ public struct ReportView: View {
                 Text("Unfinished checks were skipped. Run again for a complete report.")
             case .finished:
                 Text(scan.report.summary).font(.title3.bold())
-                Text("Select a check for details and suggested next steps.")
+                if let changedCount {
+                    switch changedCount {
+                    case 0: Text("No changes since the previous scan.")
+                    case 1: Text("1 check changed since the previous scan.")
+                    default: Text("\(changedCount) checks changed since the previous scan.")
+                    }
+                } else {
+                    Text("Select a check for details and suggested next steps.")
+                }
             }
         }
         .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
-    private func row(_ check: Check) -> some View {
+    private func row(_ check: Check, previous: Finding?) -> some View {
         let finding = scan.report.finding(for: check)
         let checking = scan.phase == .checking(check)
         let isOpen = presentation.expanded.contains(check)
@@ -123,10 +137,24 @@ public struct ReportView: View {
                         .frame(width: 32, height: 32)
                         .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(check.rawValue).font(.headline)
+                        HStack(spacing: 8) {
+                            Text(check.rawValue).font(.headline)
+                            if previous != nil {
+                                Text("Changed")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.1), in: Capsule())
+                            }
+                        }
                         Text(finding?.summary ?? check.caption)
                             .font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let previous {
+                            Text("Previously \(previous.status.rawValue) · \(previous.summary)")
+                                .font(.callout).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer()
                     if checking {

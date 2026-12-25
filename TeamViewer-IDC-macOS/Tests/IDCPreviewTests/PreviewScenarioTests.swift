@@ -25,3 +25,19 @@ import Testing
         #expect(report.summary == "Some checks couldn’t finish")
     }
 }
+
+@Test @MainActor func switchingPreviewScenariosComparesCompletedResults() async {
+    let scan = ScanSession { check, _ in PreviewScenario.running.finding(for: check) }
+    await scan.start().value
+    await scan.restart { check, _ in PreviewScenario.missingApp.finding(for: check) }.value
+    #expect(scan.changes?.count == 3)
+    #expect(scan.changes?[.installation]?.status == .passed)
+    #expect(scan.changes?[.signature]?.status == .passed)
+    #expect(scan.changes?[.processes]?.status == .notice)
+
+    await scan.restart { check, _ in PreviewScenario.unavailable.finding(for: check) }.value
+    #expect(scan.changes?.count == 4)
+    #expect(scan.changes?[.installation]?.status == .failed)
+    #expect(scan.changes?[.signature]?.status == .skipped)
+    #expect(scan.report[.processes] == .unavailable)
+}
