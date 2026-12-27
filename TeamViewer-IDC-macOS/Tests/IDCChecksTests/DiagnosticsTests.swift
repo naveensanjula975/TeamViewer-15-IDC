@@ -89,7 +89,7 @@ private struct Fixture {
     let diagnostics = Diagnostics(files: fixture.files, verify: { _ in
         Issue.record("Verification must wait for a valid installation.")
         return errSecSuccess
-    }, lookup: { 1 })
+    }, lookup: { false })
     let result = await diagnostics.inspect(.signature, after: CheckReport([.installation: .failed]))
     #expect(result.status == .skipped)
 }
@@ -114,14 +114,22 @@ private struct Fixture {
     let fixture = try Fixture()
     defer { try? fixture.cleanUp() }
     let report = CheckReport([.installation: .passed])
-    let cases: [(OSStatus, Int32, CheckReport.Status, CheckReport.Status)] = [
-        (errSecSuccess, 1, .passed, .passed),
-        (errSecCSReqFailed, 0, .failed, .notice),
-        (errSecCSUnsigned, 2, .failed, .unavailable),
-        (errSecCSInternalError, -1, .unavailable, .unavailable),
+    // A nil process result represents a failed lookup.
+    let cases: [(OSStatus, Bool?, CheckReport.Status, CheckReport.Status)] = [
+        (errSecSuccess, false, .passed, .passed),
+        (errSecCSReqFailed, true, .failed, .notice),
+        (errSecCSUnsigned, nil, .failed, .unavailable),
+        (errSecCSBadResource, false, .failed, .passed),
+        (errSecCSBadNestedCode, false, .failed, .passed),
+        (errSecCSInfoPlistFailed, false, .failed, .passed),
+        (errSecCSSignatureNotVerifiable, false, .unavailable, .passed),
+        (errSecCSInternalError, nil, .unavailable, .unavailable),
     ]
-    for (signature, process, first, second) in cases {
-        let diagnostics = Diagnostics(files: fixture.files, verify: { _ in signature }, lookup: { process })
+    for (signature, running, first, second) in cases {
+        let diagnostics = Diagnostics(files: fixture.files, verify: { _ in signature }, lookup: {
+            guard let running else { throw CocoaError(.fileReadUnknown) }
+            return running
+        })
         let publisher = await diagnostics.inspect(.signature, after: report)
         let processes = await diagnostics.inspect(.processes, after: report)
         #expect(publisher.status == first)
@@ -130,6 +138,12 @@ private struct Fixture {
     let native = Diagnostics.verifyPublisher(fixture.files.app)
     #expect(native != errSecSuccess)
     #expect(native != errSecCSReqInvalid)
+}
+
+@Test func processLookupIncludesRootServices() throws {
+    // launchd always runs as root from /sbin, even when the tests use a standard account.
+    #expect(try Diagnostics.hasProcess(under: "/sbin/launchd"))
+    #expect(try !Diagnostics.hasProcess(under: "/\(UUID().uuidString)/"))
 }
 
 @Test func inaccessiblePreferencesAreNotReportedAsEmpty() throws {

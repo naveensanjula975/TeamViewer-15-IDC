@@ -136,6 +136,8 @@ struct FileChecks: Sendable {
             guard Self.preferenceNames.contains(name.lowercased()) else { continue }
             var file = stat()
             guard fstatat(fd, name, &file, AT_SYMLINK_NOFOLLOW) == 0 else {
+                // The file can be removed after it is listed.
+                if errno == ENOENT { continue }
                 throw Problem.inaccessible
             }
             guard file.st_mode & S_IFMT == S_IFREG, file.st_nlink == 1, file.st_uid == owner else {

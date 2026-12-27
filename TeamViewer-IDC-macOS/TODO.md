@@ -16,6 +16,7 @@ if the app is missing.
 
 ## Test compatibility and accessibility
 
+- [ ] Rebuild and rerun the tests after the process lookup and signature result changes. With only the root `TeamViewer_Service` running, confirm a standard account sees **TeamViewer is running**.
 - [ ] Run **Test IDC** in VS Code and confirm `swift test` passes through Swift Package Manager.
 - [ ] In `IDCPreview`, switch from **Client running** to **Installation failed** after the scan finishes. Confirm three **Changed** badges appear and **Run Again** clears them.
 - [ ] Check keyboard navigation, VoiceOver announcements, light and dark appearances, and the minimum window size.

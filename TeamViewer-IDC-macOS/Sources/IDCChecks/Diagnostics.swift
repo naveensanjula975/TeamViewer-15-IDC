@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Security
 
@@ -6,7 +7,9 @@ public actor Diagnostics {
     static let bundleID = "com.teamviewer.TeamViewer"
     private let files: FileChecks
     private let verify: @Sendable (URL) -> OSStatus
-    private let lookup: @Sendable () throws -> Int32
+    private let lookup: @Sendable () throws -> Bool
+
+    private struct ProcessListUnavailable: Error {}
 
     public init() {
         self.init(
@@ -16,12 +19,12 @@ public actor Diagnostics {
                 system: URL(fileURLWithPath: "/", isDirectory: true)
             ),
             verify: Self.verifyPublisher,
-            lookup: Self.lookupProcesses
+            lookup: { try Diagnostics.hasProcess(under: "/Applications/TeamViewer.app/Contents/") }
         )
     }
 
     init(files: FileChecks, verify: @escaping @Sendable (URL) -> OSStatus,
-         lookup: @escaping @Sendable () throws -> Int32) {
+         lookup: @escaping @Sendable () throws -> Bool) {
         self.files = files
         self.verify = verify
         self.lookup = lookup
@@ -61,7 +64,12 @@ public actor Diagnostics {
             return Finding(.passed, "TeamViewer publisher verified",
                            "macOS verified the publisher, nested code and all architectures in this copy.")
         case errSecCSUnsigned, errSecCSReqFailed, errSecCSSignatureFailed, errSecCSResourcesInvalid,
-             errSecCSSignatureInvalid, errSecCSUnsignedNestedCode, errSecCSBadObjectFormat:
+             errSecCSSignatureInvalid, errSecCSUnsignedNestedCode, errSecCSBadObjectFormat,
+             errSecCSBadResource, errSecCSBadNestedCode, errSecCSInfoPlistFailed,
+             errSecCSResourcesNotSealed, errSecCSResourcesNotFound, errSecCSResourceDirectoryFailed,
+             errSecCSBadMainExecutable, errSecCSBadFrameworkVersion, errSecCSUnsealedAppRoot,
+             errSecCSUnsealedFrameworkRoot, errSecCSInvalidSymlink, errSecCSInvalidAssociatedFileData,
+             errSecCSSignatureUntrusted, errSecCSRevokedNotarization:
             return Finding(.failed, "Publisher verification failed.",
                            "The app may be modified or damaged. Check its source or reinstall the official client.")
         default:
@@ -70,26 +78,43 @@ public actor Diagnostics {
         }
     }
 
-    private static func lookupProcesses() throws -> Int32 {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        process.arguments = ["-f", "^/Applications/TeamViewer[.]app/Contents/"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationReason == .exit ? process.terminationStatus : -1
+    /// Match executable paths. Unlike the arguments used by `pgrep -f`, macOS
+    /// exposes these to standard accounts for services running as root.
+    static func hasProcess(under directory: String) throws -> Bool {
+        var capacity = Int(proc_listallpids(nil, 0))
+        guard capacity > 0 else { throw ProcessListUnavailable() }
+        var pids: [pid_t] = []
+        var count = 0
+        repeat {
+            // Leave room for processes that start between calls. A full buffer may be truncated.
+            capacity *= 2
+            pids = [pid_t](repeating: 0, count: capacity)
+            count = Int(proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.stride)))
+            guard count > 0 else { throw ProcessListUnavailable() }
+        } while count >= capacity
+
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        var readable = false
+        for pid in pids.prefix(count) where pid > 0 {
+            // Processes can exit during the scan, so an individual lookup may fail.
+            let length = Int(proc_pidpath(pid, &buffer, UInt32(buffer.count)))
+            guard length > 0 else { continue }
+            readable = true
+            if String(decoding: buffer.prefix(length), as: UTF8.self).hasPrefix(directory) { return true }
+        }
+        guard readable else { throw ProcessListUnavailable() }
+        return false
     }
 
     private func processes() -> Finding {
         switch try? lookup() {
-        case 0:
+        case true?:
             return Finding(.notice, "TeamViewer is running.",
                            "A client or background service is active. Leave it running if you rely on remote access.")
-        case 1:
+        case false?:
             return Finding(.passed, "No matching processes found",
                            "No visible process matched the TeamViewer application path at check time.")
-        default:
+        case nil:
             return Finding(.unavailable, "Process status is unknown.",
                            "The system process lookup failed. Check Activity Monitor or try again.")
         }

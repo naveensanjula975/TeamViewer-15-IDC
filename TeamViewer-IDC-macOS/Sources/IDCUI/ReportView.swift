@@ -175,6 +175,7 @@ public struct ReportView: View {
             }
             .buttonStyle(.plain)
             .disabled(finding == nil)
+            .accessibilityValue(finding == nil ? "" : (isOpen ? "Expanded" : "Collapsed"))
             .accessibilityHint(finding == nil ? "" : (isOpen ? "Hide details" : "Show details"))
             if isOpen, let finding {
                 Text(finding.detail)
