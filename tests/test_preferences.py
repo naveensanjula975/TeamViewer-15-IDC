@@ -44,6 +44,10 @@ class PreferenceDiscovery(unittest.TestCase):
             [("User", self.path), ("User", second)],
         )
 
+    def test_file_removed_after_listing_is_ignored(self):
+        with patch.object(idc.os, "listdir", return_value=[self.path.name]):
+            self.assertEqual(self.discover(), [])
+
     def test_wrong_owner_is_rejected(self):
         self.path.touch()
         with self.assertRaisesRegex(RuntimeError, "Unsafe preference file"):

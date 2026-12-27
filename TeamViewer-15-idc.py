@@ -106,7 +106,10 @@ def preferences(stack, home, uid):
         for name in sorted(os.listdir(fd)):
             if name.casefold() not in PREFERENCE_NAMES:
                 continue
-            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue  # Removed after it was listed.
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != owner:
                 raise RuntimeError(f"Unsafe preference file: {directory / name}")
             result.append(Preference(directory / name, fd, scope, info))
@@ -143,14 +146,13 @@ def check_bundle(app):
     return version
 
 
-def run(*command, allowed=(0,)):
+def run(*command):
     result = subprocess.run(
         command, capture_output=True, text=True, errors="replace", timeout=180
     )
-    if result.returncode not in allowed:
+    if result.returncode:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
         raise RuntimeError(f"{Path(command[0]).name} failed: {detail}")
-    return result.returncode
 
 
 def verify(app, *, vendor):
@@ -161,10 +163,43 @@ def verify(app, *, vendor):
     )
 
 
+def process_paths():
+    """List executable paths, including services running as root.
+
+    macOS hides the arguments used by pgrep -f from standard accounts, but not these paths.
+    """
+    native = ctypes.CDLL(None)
+    native.proc_listallpids.argtypes = (ctypes.c_void_p, ctypes.c_int)
+    native.proc_listallpids.restype = ctypes.c_int
+    native.proc_pidpath.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+    native.proc_pidpath.restype = ctypes.c_int
+
+    capacity = native.proc_listallpids(None, 0)
+    while capacity > 0:
+        # Leave room for processes that start between calls. A full buffer may be truncated.
+        capacity *= 2
+        pids = (ctypes.c_int * capacity)()
+        count = native.proc_listallpids(pids, ctypes.sizeof(pids))
+        if count < capacity:
+            break
+    else:
+        raise RuntimeError("Could not list running processes.")
+
+    paths = []
+    buffer = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+    for pid in pids[:max(count, 0)]:
+        # Processes can exit during the scan, so an individual lookup may fail.
+        length = native.proc_pidpath(pid, buffer, len(buffer)) if pid > 0 else 0
+        if length > 0:
+            paths.append(os.fsdecode(buffer.raw[:length]))
+    if not paths:
+        raise RuntimeError("Could not inspect running processes.")
+    return paths
+
+
 def is_running(app):
-    # pgrep exits 1 only when there are no matching processes. Fail closed on errors.
-    pattern = "^" + re.escape(str(app)) + "/Contents/"
-    return run("/usr/bin/pgrep", "-f", pattern, allowed=(0, 1)) == 0
+    prefix = f"{app}/Contents/"
+    return any(path.startswith(prefix) for path in process_paths())
 
 
 def scan(app):

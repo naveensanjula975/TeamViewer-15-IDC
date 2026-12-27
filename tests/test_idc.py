@@ -53,6 +53,9 @@ class MacWorkflow(unittest.TestCase):
         self.stack.enter_context(patch.object(sys, "platform", "darwin"))
         self.stack.enter_context(patch.object(idc, "invoking_user", return_value=self.user))
         self.run_tool = self.stack.enter_context(patch.object(idc, "run", side_effect=self.tool))
+        self.processes = self.stack.enter_context(
+            patch.object(idc, "process_paths", return_value=["/sbin/launchd"])
+        )
         self.log = self.stack.enter_context(redirect_stdout(io.StringIO()))
         self.errors = self.stack.enter_context(redirect_stderr(io.StringIO()))
 
@@ -60,11 +63,8 @@ class MacWorkflow(unittest.TestCase):
     def tool(command, *args, **kwargs):
         if command == "/usr/bin/ditto":
             shutil.copytree(*args)
-        elif command == "/usr/bin/pgrep":
-            return 1
         elif command != "/usr/bin/codesign":
             raise AssertionError(command)
-        return 0
 
     def settings(self):
         return idc.preferences(self.stack, self.home, self.user.pw_uid)
@@ -104,10 +104,11 @@ class MacWorkflow(unittest.TestCase):
         for args in ([], ["--check"], ["--dry-run"]):
             with self.subTest(args=args), patch("builtins.input", side_effect=AssertionError):
                 self.run_tool.reset_mock()
+                self.processes.reset_mock()
                 self.assertEqual(idc.main(args), 0, self.errors.getvalue())
-                self.assertEqual(self.run_tool.call_count, 2)
-                verify, processes = [call.args for call in self.run_tool.call_args_list]
-                self.assertEqual(processes[0], "/usr/bin/pgrep")
+                self.run_tool.assert_called_once()
+                self.processes.assert_called_once_with()
+                verify = self.run_tool.call_args.args
                 self.assertIn("--verify", verify)
                 self.assertIn("--all-architectures", verify)
                 self.assertIn(f"-R={idc.REQUIREMENT}", verify)
@@ -175,8 +176,7 @@ class MacWorkflow(unittest.TestCase):
 
     def test_decline_and_running_app_create_no_backups(self):
         self.assertEqual(self.apply(""), 1)
-        self.run_tool.side_effect = None
-        self.run_tool.return_value = 0
+        self.processes.return_value = ["/sbin/launchd", str(self.files[1])]
         self.assertEqual(idc.main([]), 0)
         self.assertIn("TeamViewer is running", self.log.getvalue())
         self.assertEqual(self.apply(), 1)
@@ -293,9 +293,29 @@ class SystemChecks(unittest.TestCase):
         with patch.object(subprocess, "run", return_value=result):
             with self.assertRaisesRegex(RuntimeError, "bad signature"):
                 idc.verify(Path("sample.app"), vendor=True)
-        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("pgrep", 180)):
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("codesign", 180)):
             with self.assertRaises(subprocess.TimeoutExpired):
+                idc.verify(Path("sample.app"), vendor=True)
+
+    def test_running_check_matches_only_the_expected_app(self):
+        app = Path("/Applications/TeamViewer.app")
+        for path, expected in (
+            (f"{app}/Contents/MacOS/TeamViewer_Service", True),
+            ("/Applications/TeamViewer.app.old/Contents/MacOS/TeamViewer", False),
+            ("/private/tmp/TeamViewer.app/Contents/MacOS/TeamViewer", False),
+        ):
+            with self.subTest(path=path), patch.object(idc, "process_paths", return_value=[path]):
+                self.assertEqual(idc.is_running(app), expected)
+
+    def test_process_lookup_errors_are_not_reported_as_stopped(self):
+        with patch.object(idc, "process_paths", side_effect=RuntimeError("lookup failed")):
+            with self.assertRaisesRegex(RuntimeError, "lookup failed"):
                 idc.is_running(Path("sample.app"))
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin libproc")
+    def test_process_paths_include_root_services(self):
+        # launchd runs as root, even when the tests use a standard account.
+        self.assertIn("/sbin/launchd", idc.process_paths())
 
     def test_sudo_uid_selects_account_and_direct_root_is_rejected(self):
         with patch.object(os, "geteuid", return_value=0), patch.dict(os.environ, clear=True):
