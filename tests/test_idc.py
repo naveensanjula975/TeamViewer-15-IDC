@@ -4,6 +4,7 @@ import importlib.util
 import io
 import os
 import plistlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -285,6 +286,144 @@ class MacWorkflow(unittest.TestCase):
         self.assertEqual((backup / "User" / self.pref.name).read_bytes(), b"settings")
         self.assertEqual(self.pref.read_bytes(), b"new settings")
         self.assertIn("Backup retained", self.errors.getvalue())
+
+    def signed_tool(self, command, *args, **kwargs):
+        """Like codesign, reject the publisher requirement for an edited bundle."""
+        if any(str(arg).startswith("-R=") for arg in args):
+            if (args[-1] / "Contents" / idc.BINARIES[0]).read_bytes() != SAMPLE * 2:
+                raise RuntimeError("codesign failed: requirement not satisfied")
+        return self.tool(command, *args, **kwargs)
+
+    def applied_backup(self):
+        """Apply the edit, then recreate preferences as TeamViewer would on launch."""
+        self.run_tool.side_effect = self.signed_tool
+        self.assertEqual(self.apply(), 0, self.errors.getvalue())
+        backup, = self.root.glob("TeamViewer-IDC-*")
+        self.edited = self.files[0].read_bytes()
+        self.pref.write_bytes(b"new settings")
+        return backup
+
+    def restore(self, backup, answer="RESTORE"):
+        with patch.object(os, "geteuid", return_value=0):
+            with patch("builtins.input", side_effect=[answer]):
+                return idc.main(["--restore", str(backup)])
+
+    def assert_not_restored(self, backup):
+        self.assertEqual(self.files[0].read_bytes(), self.edited)
+        self.assertEqual(self.pref.read_bytes(), b"new settings")
+        saved_main = backup / self.app.name / "Contents" / idc.BINARIES[0]
+        self.assertEqual(saved_main.read_bytes(), SAMPLE * 2)
+        self.assertEqual((backup / "User" / self.pref.name).read_bytes(), b"settings")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_returns_originals_and_keeps_what_it_replaced(self):
+        backup = self.applied_backup()
+        self.assertEqual(self.restore(backup), 0, self.errors.getvalue())
+        self.assert_originals()
+        edited_main = backup / self.app.name / "Contents" / idc.BINARIES[0]
+        self.assertEqual(edited_main.read_bytes(), self.edited)
+        replaced = backup / "Replaced" / "User" / self.pref.name
+        self.assertEqual(replaced.read_bytes(), b"new settings")
+        self.assertFalse((backup / "User" / self.pref.name).exists())
+        self.assertIn("Restart macOS", self.log.getvalue())
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_apply_prints_a_restore_command_that_works_when_pasted(self):
+        with patch.object(idc, "BACKUP_PARENT", self.root / "Application Support"):
+            idc.BACKUP_PARENT.mkdir()
+            self.assertEqual(self.apply(), 0, self.errors.getvalue())
+            backup, = idc.BACKUP_PARENT.iterdir()
+        command, = [line for line in self.log.getvalue().splitlines() if "sudo" in line]
+        self.assertEqual(
+            shlex.split(command),
+            ["sudo", "python3", "-I", SCRIPT.name, "--restore", str(backup)],
+        )
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_works_when_the_edited_app_was_deleted(self):
+        backup = self.applied_backup()
+        shutil.rmtree(self.app)
+        self.assertEqual(self.restore(backup), 0, self.errors.getvalue())
+        self.assert_originals()
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_sets_aside_new_preferences_when_none_were_backed_up(self):
+        self.pref.unlink()
+        backup = self.applied_backup()
+        self.assertEqual(self.restore(backup), 0, self.errors.getvalue())
+        self.assertFalse(self.pref.exists())
+        replaced = backup / "Replaced" / "User" / self.pref.name
+        self.assertEqual(replaced.read_bytes(), b"new settings")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_needs_root_and_confirmation(self):
+        backup = self.applied_backup()
+        with patch.object(os, "geteuid", return_value=501):
+            self.assertEqual(idc.main(["--restore", str(backup)]), 1)
+        self.assertIn("requires sudo", self.errors.getvalue())
+        self.assertEqual(self.restore(backup, ""), 1)
+        self.assertIn("Cancelled", self.errors.getvalue())
+        self.assert_not_restored(backup)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_stops_if_teamviewer_runs_before_or_after_confirmation(self):
+        backup = self.applied_backup()
+        for running in ([True], [False, True]):
+            with self.subTest(running=running):
+                with patch.object(idc, "is_running", side_effect=running):
+                    self.assertEqual(self.restore(backup), 1)
+                self.assertIn("TeamViewer", self.errors.getvalue())
+                self.assert_not_restored(backup)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_rejects_a_backup_that_holds_the_edited_app(self):
+        backup = self.applied_backup()
+        self.assertEqual(self.restore(backup), 0, self.errors.getvalue())
+        self.assertEqual(self.restore(backup), 1)
+        self.assertIn("requirement not satisfied", self.errors.getvalue())
+        self.assert_originals()
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_rejects_untrusted_directories(self):
+        backup = self.applied_backup()
+        outside = self.home / backup.name
+        shutil.copytree(backup, outside)
+        link = self.root / "TeamViewer-IDC-link"
+        link.symlink_to(backup)
+        shared = self.root / "TeamViewer-IDC-shared"
+        shutil.copytree(backup, shared)
+        shared.chmod(0o755)
+        renamed = self.root / "Other"
+        shutil.copytree(backup, renamed)
+        for path in (outside, link, shared, renamed, self.root / "TeamViewer-IDC-missing"):
+            with self.subTest(path=path):
+                self.assertEqual(self.restore(path), 1)
+                self.assert_not_restored(backup)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_rejects_preferences_from_another_account(self):
+        backup = self.applied_backup()
+        self.pref.unlink()
+        self.user.pw_uid += 1
+        self.assertEqual(self.restore(backup), 1)
+        self.assertIn("Unsafe preference file", self.errors.getvalue())
+        self.assertEqual((backup / "User" / self.pref.name).read_bytes(), b"settings")
+        self.assertFalse(self.pref.exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin renameatx_np")
+    def test_restore_rolls_back_preferences_if_the_app_exchange_fails(self):
+        backup = self.applied_backup()
+        original_rename = idc.rename
+
+        def fail_swap(source, target, **kwargs):
+            if kwargs.get("flags") == idc.RENAME_SWAP:
+                raise OSError("swap failed")
+            original_rename(source, target, **kwargs)
+
+        with patch.object(idc, "rename", side_effect=fail_swap):
+            self.assertEqual(self.restore(backup), 1)
+        self.assertIn("swap failed", self.errors.getvalue())
+        self.assert_not_restored(backup)
 
 
 class SystemChecks(unittest.TestCase):

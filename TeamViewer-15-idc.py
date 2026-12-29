@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the TeamViewer 15 full client on macOS or install an edited copy."""
+"""Check the TeamViewer 15 full client on macOS, install an edited copy, or undo it."""
 
 import argparse
 import ctypes
@@ -9,6 +9,7 @@ import platform
 import plistlib
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import string
@@ -35,11 +36,15 @@ HELP = f"""From the script directory, use a regular macOS account.
 2. Optional. Quit TeamViewer and stop its background services first.
    sudo python3 -I {SCRIPT} --apply
 
+3. Undo a successful --apply using the recovery path it printed.
+   sudo python3 -I {SCRIPT} --restore "RECOVERY_PATH"
+
 Review the paths before confirming. Press Enter without typing to cancel.
 Editing the app replaces its publisher signature and may break remote access.
 Keep another way to access this Mac and save the printed recovery path."""
 SYSTEM_ROOT = Path("/")
 BACKUP_PARENT = Path("/Library/Application Support")
+BACKUP_PREFIX = "TeamViewer-IDC-"
 BUNDLE_ID = "com.teamviewer.TeamViewer"
 REQUIREMENT = (
     f'anchor apple generic and identifier "{BUNDLE_ID}" '
@@ -61,6 +66,13 @@ FIELDS = re.compile(
     rb"IOPlatformExpert(?P<device>Device)(?=\x00)"
     rb"|IOPlatformSerialNumber\x00(?P<serial>[a-zA-Z0-9]{8})(?=\x00)"
 )
+
+
+class Folder(NamedTuple):
+    scope: str
+    path: Path
+    fd: int
+    owner: int
 
 
 class Preference(NamedTuple):
@@ -90,11 +102,10 @@ def invoking_user():
         raise RuntimeError(f"No local account for UID {uid}.") from exc
 
 
-def preferences(stack, home, uid):
+def preference_folders(stack, home, uid):
     """Pin the two directories so privileged moves cannot follow replaced paths."""
     result = []
     for scope, base, owner in (("User", home, uid), ("System", SYSTEM_ROOT, 0)):
-        directory = base / "Library" / "Preferences"
         fd = None
         try:
             for part in (base, "Library", "Preferences"):
@@ -102,7 +113,13 @@ def preferences(stack, home, uid):
                 stack.callback(os.close, fd)
         except FileNotFoundError:
             continue
+        result.append(Folder(scope, base / "Library" / "Preferences", fd, owner))
+    return result
 
+
+def list_preferences(folders):
+    result = []
+    for scope, directory, fd, owner in folders:
         for name in sorted(os.listdir(fd)):
             if name.casefold() not in PREFERENCE_NAMES:
                 continue
@@ -114,6 +131,10 @@ def preferences(stack, home, uid):
                 raise RuntimeError(f"Unsafe preference file: {directory / name}")
             result.append(Preference(directory / name, fd, scope, info))
     return result
+
+
+def preferences(stack, home, uid):
+    return list_preferences(preference_folders(stack, home, uid))
 
 
 def check_bundle(app):
@@ -301,7 +322,7 @@ def apply_changes(app, prefs, plan):
         raise RuntimeError("Cancelled. No changes made.")
 
     print("\nPreparing and verifying a separate copy...", flush=True)
-    backup = Path(tempfile.mkdtemp(prefix="TeamViewer-IDC-", dir=BACKUP_PARENT))
+    backup = Path(tempfile.mkdtemp(prefix=BACKUP_PREFIX, dir=BACKUP_PARENT))
     staged = backup / app.name
     try:
         prepare_copy(app, staged, plan)
@@ -318,8 +339,108 @@ def apply_changes(app, prefs, plan):
     print("Installing the verified copy...", flush=True)
     install(app, staged, prefs)
     print("Installed the edited copy. The recovery directory contains the originals.")
-    print("Save the recovery path above. See Recovery in README.md to undo the changes.")
+    print("Save the recovery path above. To undo the changes, quit TeamViewer and run")
+    print(f"  sudo python3 -I {SCRIPT} --restore {shlex.quote(str(backup))}")
     print("Restart macOS before using TeamViewer. This tool cannot verify an ID change.")
+
+
+def check_backup(backup):
+    """Accept only a private directory that --apply could have created."""
+    if backup.parent != BACKUP_PARENT or not backup.name.startswith(BACKUP_PREFIX):
+        raise RuntimeError(f"Expected a recovery directory: {BACKUP_PARENT / BACKUP_PREFIX}...")
+    info = backup.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != BACKUP_PARENT.stat().st_uid
+        or info.st_mode & 0o077
+    ):
+        raise RuntimeError(f"Recovery directory is not private: {backup}")
+
+
+def saved_preferences(stack, backup, uid):
+    folders = []
+    for scope, owner in (("User", uid), ("System", 0)):
+        path = backup / scope
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            continue
+        stack.callback(os.close, fd)
+        folders.append(Folder(scope, path, fd, owner))
+    return list_preferences(folders)
+
+
+def exchange_back(app, backup, folders, current, saved):
+    """Set current settings aside, return the saved ones, then exchange the bundles."""
+    destinations = {folder.scope: folder.fd for folder in folders}
+    moves = []
+    for pref in current:
+        target = backup / "Replaced" / pref.scope / pref.path.name
+        moves.append((pref.path.name, target, pref.directory_fd, AT_FDCWD))
+    for pref in saved:
+        if pref.scope not in destinations:
+            raise RuntimeError(f"No {pref.scope} preferences directory for {pref.path}")
+        name = pref.path.name
+        moves.append((name, name, pref.directory_fd, destinations[pref.scope]))
+
+    done = []
+    try:
+        for source, target, src_fd, dst_fd in moves:
+            if dst_fd == AT_FDCWD:
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            rename(source, target, src_fd=src_fd, dst_fd=dst_fd)
+            done.append((source, target, src_fd, dst_fd))
+        # The app may have been deleted since --apply. Otherwise keep it in the backup.
+        rename(backup / app.name, app, flags=RENAME_SWAP if os.path.lexists(app) else RENAME_EXCL)
+    except BaseException:
+        for source, target, src_fd, dst_fd in reversed(done):
+            try:
+                rename(target, source, src_fd=dst_fd, dst_fd=src_fd)
+            except OSError as exc:
+                print(
+                    f"Could not undo the move of {source}. Check {backup}. {exc}",
+                    file=sys.stderr,
+                )
+        raise
+
+
+def restore(stack, app, backup, home, uid):
+    check_backup(backup)
+    original = backup / app.name
+    print("\n[1/3] Original app", flush=True)
+    version = check_bundle(original)
+    verify(original, vendor=True)
+    print(f"  TeamViewer {version}. Publisher signature verified.")
+
+    print("\n[2/3] Preferences")
+    folders = preference_folders(stack, home, uid)
+    current = list_preferences(folders)
+    saved = saved_preferences(stack, backup, uid)
+    for pref in saved:
+        print(f"  Restore {pref.scope}: {pref.path.name}")
+    for pref in current:
+        print(f"  Set aside {pref.scope}: {pref.path}")
+    if not saved and not current:
+        print("  No matching preferences.")
+
+    print("\n[3/3] Running processes")
+    if is_running(app):
+        raise RuntimeError(
+            "TeamViewer is running. Quit TeamViewer and stop its background "
+            "services before restoring."
+        )
+    print("  No running TeamViewer processes found.")
+
+    print("\nReview before continuing")
+    print(f"The original app will replace {app}, including any later update.")
+    print(f"The replaced app and settings will stay in {backup}")
+    if input("Type RESTORE and press Enter to continue, or press Enter to cancel: ") != "RESTORE":
+        raise RuntimeError("Cancelled. No changes made.")
+    if is_running(app):
+        raise RuntimeError("TeamViewer started before the restore. No changes made.")
+    exchange_back(app, backup, folders, current, saved)
+    print("\nRestored the original app and preferences.")
+    print("Restart macOS before using TeamViewer, then run the check again.")
 
 
 def main(argv=None):
@@ -336,19 +457,30 @@ def main(argv=None):
         "--apply", action="store_true",
         help="prepare and install an edited copy after confirmation (requires sudo)",
     )
+    mode.add_argument(
+        "--restore", type=Path, metavar="RECOVERY_PATH",
+        help="undo --apply using its recovery directory after confirmation (requires sudo)",
+    )
     args = parser.parse_args(argv)
     print(BANNER)
     if args.apply:
         print("Apply mode | Review the report before confirming any changes.")
+    elif args.restore:
+        print("Restore mode | Review the report before confirming any changes.")
     else:
         print("Read-only check | No files will be changed.")
     print(f"For instructions, run python3 {SCRIPT} --help")
     try:
         if sys.platform != "darwin":
             raise RuntimeError("This tool requires macOS.")
-        if args.apply and os.geteuid() != 0:
-            raise RuntimeError("--apply requires sudo from a regular user account.")
+        if (args.apply or args.restore) and os.geteuid() != 0:
+            option = "--apply" if args.apply else "--restore"
+            raise RuntimeError(f"{option} requires sudo from a regular user account.")
         user = invoking_user()
+        if args.restore:
+            with ExitStack() as stack:
+                restore(stack, APP, args.restore, Path(user.pw_dir), user.pw_uid)
+            return 0
         print("\n[1/4] Installation")
         print(f"  macOS {platform.mac_ver()[0]} ({platform.machine()})")
         print(f"  Expected app: {APP}")

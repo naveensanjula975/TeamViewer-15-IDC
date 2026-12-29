@@ -53,16 +53,26 @@ After a successful exchange, the root-only directory under
 `/Library/Application Support/TeamViewer-IDC-…` contains the original
 `TeamViewer.app` and any moved settings in `User/` and `System/`.
 
-To undo a successful run, quit TeamViewer and its services. With administrator
-access, set aside the edited app and any newly created preferences, then move
-the backed-up app to `/Applications`, the `User/` files to the original user's
-`~/Library/Preferences`, and the `System/` files to `/Library/Preferences`.
-Preserve ownership and permissions. Restart macOS and run the check again.
+To undo a successful run, quit TeamViewer and stop its background services.
+From the same macOS account, run the restore command with the recovery path
+that `--apply` printed.
+
+```sh
+sudo python3 -I TeamViewer-15-idc.py --restore "/Library/Application Support/TeamViewer-IDC-…"
+```
+
+The script confirms that the backed-up app still has the TeamViewer publisher
+signature, lists the files it will move, and asks you to type `RESTORE`. It
+returns the original app and preferences, replacing any later TeamViewer update.
+Nothing is deleted. The replaced app stays in the recovery directory, and
+settings created since the change move to its `Replaced/` folder. If a move
+fails, the script attempts to put everything back. Restart macOS and run the
+check again.
 
 If the exchange fails, the original app stays installed. The script attempts
 to restore the preferences without overwriting newly created files. Follow
 any recovery paths printed on errors. In this case the app in the recovery
-directory is the prepared copy.
+directory is the prepared copy, so `--restore` will refuse to install it.
 
 ## Tests
 
